@@ -242,8 +242,20 @@ func checkClusterOperatorsReady(apiClient *clients.Settings) CheckResult {
 	var notReady []string
 
 	for _, operator := range operators {
-		if !operator.IsAvailable() || operator.IsProgressing() || operator.IsDegraded() {
-			notReady = append(notReady, operator.Object.Name)
+		if operator == nil {
+			notReady = append(notReady, "<nil clusteroperator builder>")
+			continue
+		}
+
+		healthy := operator.IsAvailable() && !operator.IsProgressing() && !operator.IsDegraded()
+
+		name := "<unknown>"
+		if operator.Object != nil {
+			name = operator.Object.Name
+		}
+
+		if !healthy {
+			notReady = append(notReady, name)
 		}
 	}
 
@@ -266,6 +278,11 @@ func checkMachineConfigPoolsReady(apiClient *clients.Settings) CheckResult {
 	var notReady []string
 
 	for _, pool := range pools {
+		if pool == nil || pool.Object == nil {
+			notReady = append(notReady, "<unknown>")
+			continue
+		}
+
 		if pool.Object.Status.MachineCount != pool.Object.Status.ReadyMachineCount {
 			notReady = append(notReady, pool.Object.Name)
 		}
@@ -336,6 +353,10 @@ func checkDPAReconciled(apiClient *clients.Settings) CheckResult {
 	}
 
 	for _, dpaBuilder := range dpaList {
+		if dpaBuilder == nil {
+			continue
+		}
+
 		if isDPAReconciled(dpaBuilder.Object) {
 			return passedResult(checkDPA,
 				fmt.Sprintf("DataProtectionApplication %s is reconciled", dpaBuilder.Object.Name))
@@ -378,6 +399,10 @@ func checkBackupStorageAvailable(apiClient *clients.Settings) CheckResult {
 	}
 
 	for _, location := range locations {
+		if location == nil || location.Object == nil {
+			return failedResult(checkBackupStorage, "backupStorageLocation object is unavailable")
+		}
+
 		if location.Object.Status.Phase != velerov1.BackupStorageLocationPhaseAvailable {
 			return failedResult(checkBackupStorage,
 				fmt.Sprintf("backupStorageLocation %s not available", location.Object.Name))
@@ -417,13 +442,27 @@ func checkNodeReady(apiClient *clients.Settings) CheckResult {
 // snoNodeCheck reports whether one node is Ready, networked, and labeled for
 // control-plane, master, and worker roles.
 func snoNodeCheck(nodeBuilder *nodes.Builder) CheckResult {
+	if nodeBuilder == nil {
+		return failedResult(checkNode, "node builder is nil")
+	}
+
 	ready, err := nodeBuilder.IsReady()
+
+	nodeName := "<unknown>"
+	if nodeBuilder.Object != nil {
+		nodeName = nodeBuilder.Object.Name
+	}
+
 	if err != nil {
 		return failedResult(checkNode, err.Error())
 	}
 
 	if !ready {
-		return failedResult(checkNode, fmt.Sprintf("node is not yet ready: %s", nodeBuilder.Object.Name))
+		return failedResult(checkNode, fmt.Sprintf("node is not yet ready: %s", nodeName))
+	}
+
+	if nodeBuilder.Object == nil {
+		return failedResult(checkNode, "node object is unavailable after ready check")
 	}
 
 	if nodeConditionTrue(nodeBuilder.Object.Status.Conditions, corev1.NodeNetworkUnavailable) {
@@ -465,6 +504,11 @@ func checkCSVsReady(apiClient *clients.Settings) CheckResult {
 	var notReady []string
 
 	for _, csvBuilder := range csvList {
+		if csvBuilder == nil || csvBuilder.Object == nil {
+			notReady = append(notReady, "<unknown>")
+			continue
+		}
+
 		if strings.Contains(csvBuilder.Object.Name, lifecycleAgentCSVToken) {
 			continue
 		}
@@ -490,7 +534,7 @@ func checkCSRsApproved(apiClient *clients.Settings) CheckResult {
 	}
 
 	for _, csrBuilder := range csrList {
-		if csrBuilder.Object == nil || !csrApproved(*csrBuilder.Object) {
+		if csrBuilder == nil || csrBuilder.Object == nil || !csrApproved(*csrBuilder.Object) {
 			name := "<nil>"
 			if csrBuilder.Object != nil {
 				name = csrBuilder.Object.Name
