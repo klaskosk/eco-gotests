@@ -34,8 +34,9 @@ import (
 
 const (
 	// DefaultHealthTimeout is the overall timeout used by tests when claiming
-	// the spoke is healthy, including DefaultHealthStablePeriod.
-	DefaultHealthTimeout = 15 * time.Minute
+	// the spoke is healthy, including DefaultHealthStablePeriod. 30 minutes
+	// accommodates SNOs that need two reboots to come up after an IBU pivot.
+	DefaultHealthTimeout = 30 * time.Minute
 	// DefaultHealthStablePeriod is how long Check must stay healthy before
 	// WaitUntilHealthy succeeds. An unhealthy snapshot restarts this window.
 	DefaultHealthStablePeriod = 3 * time.Minute
