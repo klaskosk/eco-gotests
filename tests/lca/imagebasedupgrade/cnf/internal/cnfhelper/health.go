@@ -148,6 +148,16 @@ func Check() Report {
 		}}
 	}
 
+	// If the spoke API is unreachable, skip the per-object checks. The builders
+	// in eco-goinfra re-fetch from the API inside their predicates and leave
+	// Object nil on transport errors, which nil-pointer-dereferences.
+	if _, err := apiClient.K8sClient.Discovery().ServerVersion(); err != nil {
+		return Report{Results: []CheckResult{
+			failedResult(checkClusterOperators,
+				fmt.Sprintf("spoke API is unreachable: %v", err)),
+		}}
+	}
+
 	dpaResult := checkDPAReconciled(apiClient)
 	backupResult := skippedResult(checkBackupStorage, "skipped: no reconciled DataProtectionApplication")
 
@@ -420,6 +430,10 @@ func checkNodeReady(apiClient *clients.Settings) CheckResult {
 		return failedResult(checkNode, err.Error())
 	}
 
+	if infra == nil || infra.Object == nil {
+		return failedResult(checkNode, "infrastructure object is unavailable (spoke API unreachable)")
+	}
+
 	if infra.Object.Status.InfrastructureTopology != configv1.SingleReplicaTopologyMode {
 		return skippedResult(checkNode,
 			fmt.Sprintf("skipped: InfrastructureTopology is %s", infra.Object.Status.InfrastructureTopology))
@@ -446,19 +460,24 @@ func snoNodeCheck(nodeBuilder *nodes.Builder) CheckResult {
 		return failedResult(checkNode, "node builder is nil")
 	}
 
-	ready, err := nodeBuilder.IsReady()
-
-	nodeName := "<unknown>"
-	if nodeBuilder.Object != nil {
-		nodeName = nodeBuilder.Object.Name
+	// Evaluate the readiness conditions directly from the listed object instead
+	// of calling Builder.IsReady(), which re-fetches from the API and leaves
+	// Object nil on transport errors.
+	node := nodeBuilder.Object
+	if node == nil {
+		return failedResult(checkNode, "node object is unavailable (spoke API unreachable)")
 	}
 
-	if err != nil {
-		return failedResult(checkNode, err.Error())
+	ready := false
+
+	for _, condition := range node.Status.Conditions {
+		if condition.Type == corev1.NodeReady {
+			ready = condition.Status == corev1.ConditionTrue
+		}
 	}
 
 	if !ready {
-		return failedResult(checkNode, fmt.Sprintf("node is not yet ready: %s", nodeName))
+		return failedResult(checkNode, fmt.Sprintf("node is not yet ready: %s", node.Name))
 	}
 
 	if nodeBuilder.Object == nil {
